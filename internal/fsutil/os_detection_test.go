@@ -78,4 +78,26 @@ UBUNTU_CODENAME=bionic
 			h.AssertEq(t, data.Version, "18.04")
 		})
 	})
+
+	when("the os-release file is not well-formed", func() {
+		it("skips a line that has no separator", func() {
+			contents := `PRETTY_NAME="Weird Linux"
+ID
+VERSION_ID
+ID=weird
+VERSION_ID=1
+`
+			data := detect.GetInfo(contents)
+			h.AssertEq(t, data.Name, "weird")
+			h.AssertEq(t, data.Version, "1")
+		})
+		it("keeps an '=' that appears inside a value", func() {
+			contents := `ID=weird
+VERSION_ID="1.0=rc1"
+`
+			data := detect.GetInfo(contents)
+			h.AssertEq(t, data.Name, "weird")
+			h.AssertEq(t, data.Version, "1.0=rc1")
+		})
+	})
 }
