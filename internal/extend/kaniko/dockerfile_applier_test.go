@@ -79,5 +79,22 @@ func testDockerApplier(t *testing.T, when spec.G, it spec.S) {
 				h.AssertEq(t, opts.CacheOptions.CacheDir, "")
 			})
 		})
+
+		when("layer cache", func() {
+			// kaniko only maps --cache-repo to CacheFrom/CacheTo in its CLI, which the lifecycle does not use,
+			// so the layer cache must be set on both fields or kaniko neither reads nor writes it.
+			it("reads from and writes to the kaniko layer cache", func() {
+				opts := createOptions(
+					"some-image-ref",
+					extend.Dockerfile{
+						Path: "/something",
+					},
+					extend.Options{},
+				)
+
+				h.AssertEq(t, opts.CacheFrom, []string{kanikoCacheImageRef})
+				h.AssertEq(t, opts.CacheTo, []string{kanikoCacheImageRef})
+			})
+		})
 	})
 }
