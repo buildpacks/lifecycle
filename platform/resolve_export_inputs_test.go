@@ -1,6 +1,8 @@
 package platform_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/apex/log"
@@ -44,6 +46,45 @@ func testResolveExportInputs(platformAPI string) func(t *testing.T, when spec.G,
 			it("errors properly", func() {
 				err := platform.ResolveInputs(platform.Export, inputs, logger)
 				h.AssertError(t, err, "image argument is required")
+			})
+		})
+
+		when("run image", func() {
+			var tmpDir string
+
+			it.Before(func() {
+				var err error
+				tmpDir, err = os.MkdirTemp("", "lifecycle.export-inputs")
+				h.AssertNil(t, err)
+				inputs.AnalyzedPath = filepath.Join(tmpDir, "analyzed.toml")
+			})
+
+			it.After(func() {
+				_ = os.RemoveAll(tmpDir)
+			})
+
+			when("analyzed.toml has a run image reference", func() {
+				it("uses the reference", func() {
+					h.Mkfile(t, "[run-image]\n  reference = \"some-run-image-ref\"\n", inputs.AnalyzedPath)
+					err := platform.ResolveInputs(platform.Export, inputs, logger)
+					h.AssertNil(t, err)
+					h.AssertEq(t, inputs.RunImageRef, "some-run-image-ref")
+				})
+			})
+
+			when("analyzed.toml has no run image", func() {
+				it("errors properly", func() {
+					h.Mkfile(t, "[metadata]\n", inputs.AnalyzedPath)
+					err := platform.ResolveInputs(platform.Export, inputs, logger)
+					h.AssertError(t, err, "run image not found in analyzed metadata")
+				})
+			})
+
+			when("analyzed.toml does not exist", func() {
+				it("errors properly", func() {
+					err := platform.ResolveInputs(platform.Export, inputs, logger)
+					h.AssertError(t, err, "run image not found in analyzed metadata")
+				})
 			})
 		})
 	}
