@@ -77,6 +77,15 @@ UBUNTU_CODENAME=bionic
 			h.AssertEq(t, data.Name, "ubuntu")
 			h.AssertEq(t, data.Version, "18.04")
 		})
+		it("strips single quotes from values", func() {
+			contents := `NAME='Weird Linux'
+ID='weird'
+VERSION_ID='1.0'
+`
+			data := detect.GetInfo(contents)
+			h.AssertEq(t, data.Name, "weird")
+			h.AssertEq(t, data.Version, "1.0")
+		})
 	})
 
 	when("the os-release file is not well-formed", func() {
