@@ -13,6 +13,9 @@ RUN groupadd cnb --gid ${cnb_gid} && \
 
 # chown the directories so the tests do not have to run as root
 RUN chown -R "${cnb_uid}:${cnb_gid}" "/layers"
+# normalize permissions so layer digests do not depend on host checkout umask
+RUN chmod 0755 "/layers" && \
+  chmod -R u=rwX,go=rX "/layers/corrupted_buildpack"
 RUN chown -R "${cnb_uid}:${cnb_gid}" "/layout-repo"
 RUN chown -R "${cnb_uid}:${cnb_gid}" "/other_layers"
 
