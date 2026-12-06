@@ -77,6 +77,7 @@ func testBpDescriptor(t *testing.T, when spec.G, it spec.S) {
 			h.AssertEq(t, len(descriptor.Targets), 1)
 			h.AssertEq(t, descriptor.Targets[0].Arch, "IA64")
 			h.AssertEq(t, descriptor.Targets[0].OS, "OpenVMS")
+			h.AssertEq(t, descriptor.Targets[0].ArchVariant, "Itanium 2")
 			h.AssertEq(t, descriptor.Targets[0].Distros[0].Name, "VSI OpenVMS")
 			h.AssertEq(t, descriptor.Targets[0].Distros[0].Version, "V8.4-2L3")
 		})
