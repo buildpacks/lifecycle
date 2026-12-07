@@ -10,6 +10,7 @@ sbom-formats = ["application/vnd.cyclonedx+json"]
 [[targets]]
 os = "OpenVMS"
 arch = "IA64"
+variant = "Itanium 2"
 [[targets.distros]]
 name = "VSI OpenVMS"
 version = "V8.4-2L3"
