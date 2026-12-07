@@ -54,7 +54,7 @@ func (d *DefaultDetector) GetInfo(osReleaseContents string) OSInfo {
 		if !found {
 			continue // not a key-value pair; comments and blank lines land here too
 		}
-		toTrim := "\" " // we'll strip these chars (runes) from the string. What's a parser, really?
+		toTrim := "\"' " // we'll strip these chars (runes) from the string. What's a parser, really?
 		switch key {
 		case "ID":
 			ret.Name = strings.Trim(value, toTrim)
