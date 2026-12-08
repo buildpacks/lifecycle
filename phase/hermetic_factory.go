@@ -148,14 +148,33 @@ func (f *HermeticFactory) verifyGroup(group []buildpack.GroupElement, logger log
 }
 
 func (f *HermeticFactory) verifyOrder(orderBp buildpack.Order, orderExt buildpack.Order, logger log.Logger) error {
-	for _, group := range append(orderBp, orderExt...) {
+	verified := make(map[string]struct{})
+	return f.verifyOrderRecursive(append(orderBp, orderExt...), verified, logger)
+}
+
+// verifyOrderRecursive verifies the Buildpack API of every module in the order,
+// including the component buildpacks of composite buildpacks.
+// Each module is verified at most once, which also guards against cyclical references.
+func (f *HermeticFactory) verifyOrderRecursive(order buildpack.Order, verified map[string]struct{}, logger log.Logger) error {
+	for _, group := range order {
 		for _, groupEl := range group.Group {
+			key := groupEl.Kind() + "/" + groupEl.String()
+			if _, ok := verified[key]; ok {
+				continue
+			}
+			verified[key] = struct{}{}
+
 			module, err := f.dirStore.Lookup(groupEl.Kind(), groupEl.ID, groupEl.Version)
 			if err != nil {
 				return err
 			}
 			if err = f.apiVerifier.VerifyBuildpackAPI(groupEl.Kind(), groupEl.String(), module.API(), logger); err != nil {
 				return err
+			}
+			if bp, ok := module.(*buildpack.BpDescriptor); ok && len(bp.Order) > 0 {
+				if err = f.verifyOrderRecursive(bp.Order, verified, logger); err != nil {
+					return err
+				}
 			}
 		}
 	}
