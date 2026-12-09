@@ -123,6 +123,7 @@ func testVerifyAPIs(t *testing.T, when spec.G, it spec.S) {
 					t.Fatalf("expected an error of type cmd.ErrorFail")
 				}
 				h.AssertEq(t, failErr.Code, 12)
+				h.AssertError(t, err, "parse buildpack API 'bad-api' for buildpack 'some-buildpack'")
 			})
 		})
 
