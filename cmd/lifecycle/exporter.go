@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/buildpacks/imgutil"
@@ -432,6 +433,13 @@ func (e *exportCmd) initLayoutAppImage(analyzedMD files.Analyzed) (imgutil.Image
 	if err = appImage.AnnotateRefName(reference.Identifier()); err != nil {
 		return nil, "", err
 	}
+	// set io.containerd.image.name to the full image reference, so that tools importing the layout through
+	// containerd (e.g. `docker image load`) name the image correctly
+	if err = appImage.SetAnnotations(map[string]string{
+		layout.ContainerdImageNameKey: containerdImageName(reference),
+	}); err != nil {
+		return nil, "", err
+	}
 
 	runImage, err := layout.NewImage(runImageIdentifier.Path)
 	if err != nil {
@@ -520,4 +528,14 @@ func (e *exportCmd) hasExtendedLayers() bool {
 		return false
 	}
 	return true
+}
+
+// containerdImageName returns the full image reference in the normalized form containerd uses,
+// e.g. docker.io/library/ubuntu:latest rather than index.docker.io/library/ubuntu:latest.
+func containerdImageName(reference name.Reference) string {
+	fullName := reference.Name()
+	if reference.Context().RegistryStr() == name.DefaultRegistry {
+		return "docker.io/" + strings.TrimPrefix(fullName, name.DefaultRegistry+"/")
+	}
+	return fullName
 }
