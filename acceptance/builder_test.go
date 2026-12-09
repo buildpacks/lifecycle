@@ -294,7 +294,7 @@ func testBuilder(t *testing.T, when spec.G, it spec.S) {
 					)
 					output, err := command.CombinedOutput()
 					h.AssertNotNil(t, err)
-					expected := "parse buildpack API '<nil>' for buildpack 'hello_world@0.0.1'"
+					expected := "parse buildpack API '0.2wrongapiblabla' for buildpack 'hello_world@0.0.1'"
 					h.AssertStringContains(t, string(output), expected)
 				})
 			})
