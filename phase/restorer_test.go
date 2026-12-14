@@ -463,7 +463,7 @@ func testRestorer(buildpackAPI, platformAPI string) func(t *testing.T, when spec
 			when("there is a cache with BOM information", func() {
 				var (
 					tmpDir string
-					bomSHA = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+					bomSHA string
 				)
 
 				it.Before(func() {
@@ -471,8 +471,10 @@ func testRestorer(buildpackAPI, platformAPI string) func(t *testing.T, when spec
 
 					tmpDir, err := os.MkdirTemp("", "")
 					h.AssertNil(t, err)
-					h.Mkfile(t, "some-data", filepath.Join(tmpDir, "some.tar"))
-					h.AssertNil(t, testCache.AddLayerFile(filepath.Join(tmpDir, "some.tar"), bomSHA))
+					tarPath := filepath.Join(tmpDir, "some.tar")
+					h.Mkfile(t, "some-data", tarPath)
+					bomSHA = "sha256:" + h.ComputeSHA256ForFile(t, tarPath)
+					h.AssertNil(t, testCache.AddLayerFile(tarPath, bomSHA))
 					h.AssertNil(t, testCache.SetMetadata(platform.CacheMetadata{BOM: files.LayerMetadata{SHA: bomSHA}}))
 					h.AssertNil(t, testCache.Commit())
 				})
@@ -565,14 +567,54 @@ func testRestorer(buildpackAPI, platformAPI string) func(t *testing.T, when spec
 				})
 
 				it("warns and skips instead of failing", func() {
+					// The digest check rejects the SHA before the SBOM restorer is reached.
 					readErr := cache.NewReadErr(fmt.Sprintf("invalid diffID %q: must be sha256:<64 lowercase hex>", malformedBOMSHA))
-					sbomRestorer.EXPECT().RestoreFromCache(testCache, malformedBOMSHA).Return(readErr)
 
 					err := restorer.Restore(testCache)
 					h.AssertNil(t, err)
 
 					expected := fmt.Sprintf("Skipping restore for SBOM: %s", readErr.Error())
 					assertLogEntry(t, logHandler, expected)
+				})
+			})
+
+			when("there is a cache with a corrupted SBOM layer", func() {
+				var (
+					bomTmpDir string
+					bomSHA    string
+				)
+
+				it.Before(func() {
+					h.SkipIf(t, api.MustParse(platformAPI).LessThan("0.8"), "Platform API < 0.8 does not restore SBOM")
+
+					var err error
+					bomTmpDir, err = os.MkdirTemp("", "restorer-test-corrupted-bom")
+					h.AssertNil(t, err)
+
+					tarPath := filepath.Join(bomTmpDir, "some.tar")
+					h.Mkfile(t, "some-sbom-data", tarPath)
+					bomSHA = "sha256:" + h.ComputeSHA256ForFile(t, tarPath)
+					h.AssertNil(t, testCache.AddLayerFile(tarPath, bomSHA))
+					h.AssertNil(t, testCache.SetMetadata(platform.CacheMetadata{BOM: files.LayerMetadata{SHA: bomSHA}}))
+					h.AssertNil(t, testCache.Commit())
+
+					// Damage the committed layer, leaving the digest recorded in the cache
+					// metadata in place, as a corrupted volume cache would.
+					committedTar := filepath.Join(cacheDir, "committed", bomSHA+".tar")
+					h.AssertPathExists(t, committedTar)
+					h.AssertNil(t, os.WriteFile(committedTar, []byte("not-a-tar"), 0600))
+
+					// Use the real SBOM restorer, not the mock, so the cache is actually read.
+					restorer.SBOMRestorer = nil
+				})
+
+				it.After(func() {
+					h.AssertNil(t, os.RemoveAll(bomTmpDir))
+				})
+
+				it("warns and skips instead of failing the phase", func() {
+					h.AssertNil(t, restorer.Restore(testCache))
+					assertLogEntry(t, logHandler, "Skipping restore for SBOM")
 				})
 			})
 

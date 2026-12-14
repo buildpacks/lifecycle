@@ -124,7 +124,11 @@ func (r *Restorer) Restore(cache Cache) error {
 		g.Go(func() error {
 			if cacheMeta.BOM.SHA != "" {
 				r.Logger.Infof("Restoring data for SBOM from cache")
-				if err := r.SBOMRestorer.RestoreFromCache(cache, cacheMeta.BOM.SHA); err != nil {
+				err := cache.VerifyLayer(cacheMeta.BOM.SHA)
+				if err == nil {
+					err = r.SBOMRestorer.RestoreFromCache(cache, cacheMeta.BOM.SHA)
+				}
+				if err != nil {
 					isReadErr, readErr := c.IsReadErr(err)
 					if isReadErr {
 						r.Logger.Warnf("Skipping restore for SBOM: %s", readErr.Error())
