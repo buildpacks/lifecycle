@@ -210,7 +210,13 @@ func (d *Detector) detectGroup(group buildpack.Group, done []buildpack.GroupElem
 				}
 			}
 
-			if !targetMatch && !groupEl.Optional {
+			if !targetMatch && groupEl.Optional {
+				// Skip optional buildpacks/extensions that can't run on the target, rather than detecting them anyway
+				d.Logger.Debugf("Skipping optional %s due to target os/arch mismatch; run image: %s, buildpack: %s",
+					groupEl, encoding.ToJSONMaybe(runImageTargetInfo), encoding.ToJSONMaybe(descriptor.TargetsList()))
+				continue
+			}
+			if !targetMatch {
 				markDone(groupEl, descriptor)
 				d.Runs.Store(
 					keyFor(groupEl),

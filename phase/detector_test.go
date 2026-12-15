@@ -992,6 +992,42 @@ func testDetector(t *testing.T, when spec.G, it spec.S) {
 				_, _, err := detector.Detect() // even though the returns from this are directly from the mock above, if we don't check the returns the linter declares we've done it wrong and fails on the lack of assertions.
 				h.AssertNil(t, err)
 			})
+
+			it("skips optional buildpacks that don't share that target arch/os", func() {
+				detector.AnalyzeMD.RunImage = &files.RunImage{
+					TargetMetadata: &files.TargetMetadata{
+						OS:   "linux",
+						Arch: "amd64",
+					},
+				}
+
+				bpA1 := &buildpack.BpDescriptor{
+					Buildpack: buildpack.BpInfo{BaseInfo: buildpack.BaseInfo{ID: "A", Version: "v1"}},
+					Targets:   []buildpack.TargetMetadata{{OS: "windows", Arch: "amd64"}},
+				}
+				dirStore.EXPECT().LookupBp("A", "v1").Return(bpA1, nil).AnyTimes()
+				bpB1 := &buildpack.BpDescriptor{
+					Buildpack: buildpack.BpInfo{BaseInfo: buildpack.BaseInfo{ID: "B", Version: "v1"}},
+					Targets:   []buildpack.TargetMetadata{{OS: "linux", Arch: "amd64"}},
+				}
+				dirStore.EXPECT().LookupBp("B", "v1").Return(bpB1, nil).AnyTimes()
+
+				executor.EXPECT().Detect(bpA1, gomock.Any(), gomock.Any()).AnyTimes()
+				executor.EXPECT().Detect(bpB1, gomock.Any(), gomock.Any())
+				resolver.EXPECT().Resolve(gomock.Any(), detector.Runs).DoAndReturn(
+					func(done []buildpack.GroupElement, _ *sync.Map) ([]buildpack.GroupElement, []files.BuildPlanEntry, error) {
+						// the optional, incompatible buildpack must not end up in the group
+						h.AssertEq(t, done, []buildpack.GroupElement{{ID: "B", Version: "v1"}})
+						return []buildpack.GroupElement{}, []files.BuildPlanEntry{}, nil
+					})
+
+				detector.Order = buildpack.Order{{Group: []buildpack.GroupElement{
+					{ID: "A", Version: "v1", Optional: true},
+					{ID: "B", Version: "v1"},
+				}}}
+				_, _, err := detector.Detect()
+				h.AssertNil(t, err)
+			})
 		})
 
 		when("there are extensions", func() {
