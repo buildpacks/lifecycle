@@ -204,6 +204,67 @@ func testDetector(t *testing.T, when spec.G, it spec.S) {
 			})
 		})
 
+		when("there are composite buildpacks", func() {
+			it("verifies the buildpack apis of the component buildpacks", func() {
+				order := buildpack.Order{
+					buildpack.Group{Group: []buildpack.GroupElement{{ID: "A", Version: "v1"}}},
+				}
+				configHandler.EXPECT().ReadOrder("some-order-path").Return(order, nil, nil)
+
+				bpA1 := &buildpack.BpDescriptor{
+					WithAPI: "0.10",
+					Order: buildpack.Order{
+						buildpack.Group{Group: []buildpack.GroupElement{{ID: "B", Version: "v1"}, {ID: "C", Version: "v1"}}},
+						buildpack.Group{Group: []buildpack.GroupElement{{ID: "B", Version: "v1"}}},
+					},
+				}
+				bpB1 := &buildpack.BpDescriptor{WithAPI: "0.9"}
+				bpC1 := &buildpack.BpDescriptor{
+					WithAPI: "0.10",
+					Order: buildpack.Order{
+						buildpack.Group{Group: []buildpack.GroupElement{{ID: "A", Version: "v1"}}},
+					},
+				}
+				dirStore.EXPECT().Lookup(buildpack.KindBuildpack, "A", "v1").Return(bpA1, nil)
+				apiVerifier.EXPECT().VerifyBuildpackAPI(buildpack.KindBuildpack, "A@v1", "0.10", logger)
+				dirStore.EXPECT().Lookup(buildpack.KindBuildpack, "B", "v1").Return(bpB1, nil)
+				apiVerifier.EXPECT().VerifyBuildpackAPI(buildpack.KindBuildpack, "B@v1", "0.9", logger)
+				dirStore.EXPECT().Lookup(buildpack.KindBuildpack, "C", "v1").Return(bpC1, nil)
+				apiVerifier.EXPECT().VerifyBuildpackAPI(buildpack.KindBuildpack, "C@v1", "0.10", logger)
+
+				_, err := detectorFactory.NewDetector(platform.LifecycleInputs{
+					AnalyzedPath: "some-analyzed-path",
+					OrderPath:    "some-order-path",
+				}, logger)
+				h.AssertNil(t, err)
+			})
+
+			it("errors if a component buildpack requests an unsupported api", func() {
+				order := buildpack.Order{
+					buildpack.Group{Group: []buildpack.GroupElement{{ID: "A", Version: "v1"}}},
+				}
+				configHandler.EXPECT().ReadOrder("some-order-path").Return(order, nil, nil)
+
+				bpA1 := &buildpack.BpDescriptor{
+					WithAPI: "0.10",
+					Order: buildpack.Order{
+						buildpack.Group{Group: []buildpack.GroupElement{{ID: "B", Version: "v1"}}},
+					},
+				}
+				bpB1 := &buildpack.BpDescriptor{WithAPI: "0.1"}
+				dirStore.EXPECT().Lookup(buildpack.KindBuildpack, "A", "v1").Return(bpA1, nil)
+				apiVerifier.EXPECT().VerifyBuildpackAPI(buildpack.KindBuildpack, "A@v1", "0.10", logger)
+				dirStore.EXPECT().Lookup(buildpack.KindBuildpack, "B", "v1").Return(bpB1, nil)
+				apiVerifier.EXPECT().VerifyBuildpackAPI(buildpack.KindBuildpack, "B@v1", "0.1", logger).Return(errors.New("some-error"))
+
+				_, err := detectorFactory.NewDetector(platform.LifecycleInputs{
+					AnalyzedPath: "some-analyzed-path",
+					OrderPath:    "some-order-path",
+				}, logger)
+				h.AssertError(t, err, "some-error")
+			})
+		})
+
 		when("there are extensions", func() {
 			it("prepends the extensions order to the buildpacks order", func() {
 				orderBp := buildpack.Order{
