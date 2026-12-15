@@ -46,18 +46,20 @@ func (b *BashShell) Launch(proc ShellProcess) error {
 //
 //	Each argument to bash is evaluated by the shell before becoming a token in the resulting script
 //	Example:
-//	  Given nTokens=2 the returned script will contain `"$(eval echo \"$0\")" "$(eval echo \"$1\")"`
-//	    and should be evaluated with  `bash -c '"$(eval echo \"$0\")" "$(eval echo \"$1\")"' <command> <arg>'
+//	  Given nTokens=2 the returned script will contain `"$(eval set -- \"$0\"; printf %s "$*")" "$(eval set -- \"${1}\"; printf %s "$*")"`
+//	    and should be evaluated with  `bash -c '"$(eval set -- \"$0\"; printf %s "$*")" "$(eval set -- \"${1}\"; printf %s "$*")"' <command> <arg>'
 //	  Token evaluation example:
-//	    "$(eval echo \"$0\"`)" //  given $0='$FOO' and $FOO='arg with spaces" && quotes'
-//	    -> "$(eval echo \"'$FOO'\")"
-//	    -> "$(echo \"'arg with spaces" && quotes'\")"
+//	    "$(eval set -- \"$0\"; printf %s "$*")" //  given $0='$FOO' and $FOO='arg with spaces" && quotes'
+//	    -> "$(set -- "$FOO"; printf %s "$*")"
 //	    -> "arg with spaces\" && quotes" // this is an evaluated and properly quoted token
+//
+//	The evaluated words are joined with a space using "$*" rather than with `echo`,
+//	so that tokens which look like `echo` options (e.g. `-e`, `-n`, `-E`) are preserved.
 func bashCommandWithTokens(nTokens int) string {
 	var commandScript strings.Builder
-	commandScript.WriteString(`"$(eval echo \"$0\")"`)
+	commandScript.WriteString(`"$(eval set -- \"$0\"; printf %s "$*")"`)
 	for i := 1; i < nTokens; i++ {
-		fmt.Fprintf(&commandScript, ` "$(eval echo \"${%d}\")"`, i)
+		fmt.Fprintf(&commandScript, ` "$(eval set -- \"${%d}\"; printf %%s "$*")"`, i)
 	}
 	return fmt.Sprintf(`exec bash -c '%s' "${@:1}"`, commandScript.String())
 }

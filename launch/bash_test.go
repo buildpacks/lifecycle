@@ -260,6 +260,19 @@ func testBash(t *testing.T, when spec.G, it spec.S) {
 				}
 				h.AssertStringContains(t, stdout, "SOME_VAR: 'some-val'")
 			})
+
+			it("preserves args that look like echo options", func() {
+				process = launch.ShellProcess{
+					Script:  false,
+					Command: `printf`,
+					Args:    []string{"[%s]", "before", "-e", "-n", "-E", "-neE", "after"},
+					Caller:  "some-profile-argv0",
+				}
+				err := shell.Launch(process)
+				h.AssertNil(t, err)
+				stdout := rdfile(t, filepath.Join(tmpDir, "stdout"))
+				h.AssertEq(t, stdout, "[before][-e][-n][-E][-neE][after]")
+			})
 		})
 	})
 }
