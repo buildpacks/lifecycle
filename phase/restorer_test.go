@@ -576,6 +576,58 @@ func testRestorer(buildpackAPI, platformAPI string) func(t *testing.T, when spec
 				})
 			})
 
+			when("there is a cache with a corrupted SBOM layer", func() {
+				var (
+					bomTmpDir string
+					bomSHA    string
+				)
+
+				it.Before(func() {
+					h.SkipIf(t, api.MustParse(platformAPI).LessThan("0.8"), "Platform API < 0.8 does not restore SBOM")
+
+					var err error
+					bomTmpDir, err = os.MkdirTemp("", "restorer-test-corrupted-bom")
+					h.AssertNil(t, err)
+
+					tarPath := filepath.Join(bomTmpDir, "sbom.tar")
+					var buf bytes.Buffer
+					tw := tar.NewWriter(&buf)
+					h.AssertNil(t, tw.WriteHeader(&tar.Header{
+						Name:     filepath.Join(layersDir, "sbom", "cache", "buildpack.id", "some-layer", "sbom.cdx.json"),
+						Typeflag: tar.TypeReg,
+						Mode:     0644,
+						Size:     int64(len("{}")),
+					}))
+					_, err = tw.Write([]byte("{}"))
+					h.AssertNil(t, err)
+					h.AssertNil(t, tw.Close())
+					h.AssertNil(t, os.WriteFile(tarPath, buf.Bytes(), 0600))
+
+					bomSHA = "sha256:" + h.ComputeSHA256ForFile(t, tarPath)
+					h.AssertNil(t, testCache.AddLayerFile(tarPath, bomSHA))
+					h.AssertNil(t, testCache.SetMetadata(platform.CacheMetadata{BOM: files.LayerMetadata{SHA: bomSHA}}))
+					h.AssertNil(t, testCache.Commit())
+
+					// Damage the committed layer, leaving the digest recorded in the cache
+					// metadata in place, as a corrupted volume cache would.
+					committedTar := filepath.Join(cacheDir, "committed", bomSHA+".tar")
+					h.AssertPathExists(t, committedTar)
+					h.AssertNil(t, os.WriteFile(committedTar, []byte("not-a-tar"), 0600))
+
+					// Use the real SBOM restorer, not the mock, so the cache is actually read.
+					restorer.SBOMRestorer = nil
+				})
+
+				it.After(func() {
+					h.AssertNil(t, os.RemoveAll(bomTmpDir))
+				})
+
+				it("warns and skips instead of failing the phase", func() {
+					h.AssertNil(t, restorer.Restore(testCache))
+					assertLogEntry(t, logHandler, "Skipping restore for SBOM")
+				})
+			})
+
 			when("there is no app image metadata", func() {
 				it.Before(func() {
 					restorer.LayersMetadata = files.LayersMetadata{}
