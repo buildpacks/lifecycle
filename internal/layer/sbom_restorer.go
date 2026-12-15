@@ -34,6 +34,7 @@ type SBOMRestorer interface {
 
 type Cache interface {
 	RetrieveLayer(sha string) (io.ReadCloser, error)
+	VerifyLayer(sha string) error
 }
 
 type SBOMRestorerOpts struct {
@@ -85,6 +86,9 @@ func (r *DefaultSBOMRestorer) RestoreFromCache(cache Cache, layerDigest string) 
 	}
 	r.Logger.Debugf("Retrieving SBOM layer data for %q", layerDigest)
 
+	if err := cache.VerifyLayer(layerDigest); err != nil {
+		return err
+	}
 	rc, err := cache.RetrieveLayer(layerDigest)
 	if err != nil {
 		return err
