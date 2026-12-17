@@ -627,6 +627,8 @@ func testExporterFunc(platformAPI string) func(t *testing.T, when spec.G, it spe
 						// assert the image was saved on disk in OCI layout format
 						index := h.ReadIndexManifest(t, filepath.Join(tmpDir, layoutDir, "index.docker.io", "library", exportedImageName, "latest"))
 						h.AssertEq(t, len(index.Manifests), 1)
+						h.AssertEq(t, index.Manifests[0].Annotations["org.opencontainers.image.ref.name"], "latest")
+						h.AssertEq(t, index.Manifests[0].Annotations["io.containerd.image.name"], "docker.io/library/"+exportedImageName+":latest")
 					})
 				})
 			})
