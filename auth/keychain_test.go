@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/authn"
@@ -433,6 +434,58 @@ func testEnvKeychain(t *testing.T, when spec.G, it spec.S) {
 			})
 		})
 	})
+
+	when("#ReferenceForRepoName", func() {
+		it("resolves repository-scoped auth from docker config.json", func() {
+			tmpDir := t.TempDir()
+			cfg := `{
+	"auths": {
+		"quay.io/ch007m/workloads/a/a": { "auth": "dXNlci1hOnBhc3MtYQ==" },
+		"quay.io/ch007m/workloads/a/b": { "auth": "dXNlci1iOnBhc3MtYg==" }
+	}
+}`
+			h.AssertNil(t, os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(cfg), 0600))
+			t.Setenv("HOME", tmpDir)
+			t.Setenv("DOCKER_CONFIG", tmpDir)
+
+			_, authA, err := auth.ReferenceForRepoName(authn.DefaultKeychain, "quay.io/ch007m/workloads/a/a")
+			h.AssertNil(t, err)
+			cfgA, err := authA.Authorization()
+			h.AssertNil(t, err)
+			h.AssertEq(t, cfgA, &authn.AuthConfig{Username: "user-a", Password: "pass-a"})
+
+			_, authB, err := auth.ReferenceForRepoName(authn.DefaultKeychain, "quay.io/ch007m/workloads/a/b")
+			h.AssertNil(t, err)
+			cfgB, err := authB.Authorization()
+			h.AssertNil(t, err)
+			h.AssertEq(t, cfgB, &authn.AuthConfig{Username: "user-b", Password: "pass-b"})
+		})
+
+		it("falls back to registry-scoped auth when repo-scoped entry is absent", func() {
+			tmpDir := t.TempDir()
+			cfg := `{
+	"auths": {
+		"quay.io": { "auth": "cmVnLXVzZXI6cmVnLXBhc3M=" },
+		"quay.io/ch007m/workloads/a/b": { "auth": "dXNlci1iOnBhc3MtYg==" }
+	}
+}`
+			h.AssertNil(t, os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(cfg), 0600))
+			t.Setenv("HOME", tmpDir)
+			t.Setenv("DOCKER_CONFIG", tmpDir)
+
+			_, authB, err := auth.ReferenceForRepoName(authn.DefaultKeychain, "quay.io/ch007m/workloads/a/b")
+			h.AssertNil(t, err)
+			cfgB, err := authB.Authorization()
+			h.AssertNil(t, err)
+			h.AssertEq(t, cfgB, &authn.AuthConfig{Username: "user-b", Password: "pass-b"})
+
+			_, authOther, err := auth.ReferenceForRepoName(authn.DefaultKeychain, "quay.io/other/repo")
+			h.AssertNil(t, err)
+			cfgOther, err := authOther.Authorization()
+			h.AssertNil(t, err)
+			h.AssertEq(t, cfgOther, &authn.AuthConfig{Username: "reg-user", Password: "reg-pass"})
+		})
+	})
 }
 
 type FakeKeychain struct {
@@ -459,4 +512,19 @@ type providedAuth struct {
 
 func (p *providedAuth) Authorization() (*authn.AuthConfig, error) {
 	return p.config, nil
+}
+
+
+type FakeRepoKeychain struct {
+	authMap map[string]*authn.AuthConfig
+}
+
+func (f *FakeRepoKeychain) Resolve(r authn.Resource) (authn.Authenticator, error) {
+	if cfg, ok := f.authMap[r.String()]; ok {
+		return &providedAuth{config: cfg}, nil
+	}
+	if cfg, ok := f.authMap[r.RegistryStr()]; ok {
+		return &providedAuth{config: cfg}, nil
+	}
+	return authn.Anonymous, nil
 }
