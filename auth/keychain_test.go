@@ -486,6 +486,84 @@ func testEnvKeychain(t *testing.T, when spec.G, it spec.S) {
 			h.AssertEq(t, cfgOther, &authn.AuthConfig{Username: "reg-user", Password: "reg-pass"})
 		})
 	})
+
+	when("#NewResolvedKeychain with repository-scoped auths", func() {
+		it("keeps distinct repo-scoped entries from docker config.json without leaking to unrelated repos", func() {
+			tmpDir := t.TempDir()
+			cfg := `{
+	"auths": {
+		"quay.io/ch007m/workloads/a/a": { "auth": "dXNlci1hOnBhc3MtYQ==" },
+		"quay.io/ch007m/workloads/a/b": { "auth": "dXNlci1iOnBhc3MtYg==" }
+	}
+}`
+			h.AssertNil(t, os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(cfg), 0600))
+			t.Setenv("HOME", tmpDir)
+			t.Setenv("DOCKER_CONFIG", tmpDir)
+
+			resolved := auth.NewResolvedKeychain(
+				authn.DefaultKeychain,
+				"quay.io/ch007m/workloads/a/a",
+				"quay.io/ch007m/workloads/a/b",
+			)
+
+			refA, err := name.ParseReference("quay.io/ch007m/workloads/a/a", name.WeakValidation)
+			h.AssertNil(t, err)
+			authA, err := resolved.Resolve(refA.Context())
+			h.AssertNil(t, err)
+			cfgA, err := authA.Authorization()
+			h.AssertNil(t, err)
+			h.AssertEq(t, cfgA, &authn.AuthConfig{Username: "user-a", Password: "pass-a"})
+
+			refB, err := name.ParseReference("quay.io/ch007m/workloads/a/b", name.WeakValidation)
+			h.AssertNil(t, err)
+			authB, err := resolved.Resolve(refB.Context())
+			h.AssertNil(t, err)
+			cfgB, err := authB.Authorization()
+			h.AssertNil(t, err)
+			h.AssertEq(t, cfgB, &authn.AuthConfig{Username: "user-b", Password: "pass-b"})
+
+			refUnrelated, err := name.ParseReference("quay.io/other/repo", name.WeakValidation)
+			h.AssertNil(t, err)
+			authUnrelated, err := resolved.Resolve(refUnrelated.Context())
+			h.AssertNil(t, err)
+			h.AssertEq(t, authUnrelated, authn.Anonymous)
+		})
+
+		it("preserves registry-level fallback from docker config.json alongside repo-scoped auth", func() {
+			tmpDir := t.TempDir()
+			cfg := `{
+	"auths": {
+		"quay.io": { "auth": "cmVnLXVzZXI6cmVnLXBhc3M=" },
+		"quay.io/ch007m/workloads/a/b": { "auth": "dXNlci1iOnBhc3MtYg==" }
+	}
+}`
+			h.AssertNil(t, os.WriteFile(filepath.Join(tmpDir, "config.json"), []byte(cfg), 0600))
+			t.Setenv("HOME", tmpDir)
+			t.Setenv("DOCKER_CONFIG", tmpDir)
+
+			resolved := auth.NewResolvedKeychain(
+				authn.DefaultKeychain,
+				"quay.io/ch007m/workloads/a/b",
+				"quay.io/other/repo",
+			)
+
+			refB, err := name.ParseReference("quay.io/ch007m/workloads/a/b", name.WeakValidation)
+			h.AssertNil(t, err)
+			authB, err := resolved.Resolve(refB.Context())
+			h.AssertNil(t, err)
+			cfgB, err := authB.Authorization()
+			h.AssertNil(t, err)
+			h.AssertEq(t, cfgB, &authn.AuthConfig{Username: "user-b", Password: "pass-b"})
+
+			refOther, err := name.ParseReference("quay.io/other/repo", name.WeakValidation)
+			h.AssertNil(t, err)
+			authOther, err := resolved.Resolve(refOther.Context())
+			h.AssertNil(t, err)
+			cfgOther, err := authOther.Authorization()
+			h.AssertNil(t, err)
+			h.AssertEq(t, cfgOther, &authn.AuthConfig{Username: "reg-user", Password: "reg-pass"})
+		})
+	})
 }
 
 type FakeKeychain struct {
@@ -513,7 +591,6 @@ type providedAuth struct {
 func (p *providedAuth) Authorization() (*authn.AuthConfig, error) {
 	return p.config, nil
 }
-
 
 type FakeRepoKeychain struct {
 	authMap map[string]*authn.AuthConfig
