@@ -686,17 +686,3 @@ type providedAuth struct {
 func (p *providedAuth) Authorization() (*authn.AuthConfig, error) {
 	return p.config, nil
 }
-
-type FakeRepoKeychain struct {
-	authMap map[string]*authn.AuthConfig
-}
-
-func (f *FakeRepoKeychain) Resolve(r authn.Resource) (authn.Authenticator, error) {
-	if cfg, ok := f.authMap[r.String()]; ok {
-		return &providedAuth{config: cfg}, nil
-	}
-	if cfg, ok := f.authMap[r.RegistryStr()]; ok {
-		return &providedAuth{config: cfg}, nil
-	}
-	return authn.Anonymous, nil
-}
