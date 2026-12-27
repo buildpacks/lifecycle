@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -163,12 +164,170 @@ func buildAuthConfigs(keychain authn.Keychain, images ...string) map[string]*aut
 		if err != nil {
 			continue
 		}
-		if *authConfig == (authn.AuthConfig{}) {
+		if authConfig == nil || *authConfig == (authn.AuthConfig{}) {
 			continue
 		}
-		registryAuths[reference.Context().Registry.Name()] = authConfig
+		key := authConfigKey(keychain, reference, authConfig)
+		if key == "" {
+			continue
+		}
+		registryAuths[key] = authConfig
 	}
 	return registryAuths
+}
+
+func authConfigKey(keychain authn.Keychain, reference name.Reference, repoAuth *authn.AuthConfig) string {
+	repoName := reference.Context().Name()
+	regName := reference.Context().Registry.Name()
+
+	// Docker's fileStore.Get strips repo paths when matching a registry hostname and
+	// returns an arbitrary matching repo-scoped entry, so check config keys directly
+	// for authn.DefaultKeychain to avoid promoting or leaking a repo credential.
+	if keychain == authn.DefaultKeychain {
+		hasRepoKey, hasRegKey := dockerConfigKeyScopes(repoName, regName)
+		if hasRepoKey {
+			return repoName
+		}
+		if hasRegKey {
+			return regName
+		}
+		return ""
+	}
+
+	regAuth, err := keychain.Resolve(reference.Context().Registry)
+	if err == nil && regAuth != authn.Anonymous {
+		regConfig, err := regAuth.Authorization()
+		if err == nil && regConfig != nil && *regConfig == *repoAuth {
+			return regName
+		}
+	}
+	return repoName
+}
+
+func dockerConfigKeyScopes(repoName, regName string) (hasRepoKey, hasRegKey bool) {
+	cfgPath := findDockerConfigPath()
+	if cfgPath == "" {
+		return false, false
+	}
+	// #nosec G304 G703 -- reading user-configured Docker/Podman auth config path
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return false, false
+	}
+	type authEntry struct {
+		Username      string `json:"username"`
+		Password      string `json:"password"`
+		Auth          string `json:"auth"`
+		IdentityToken string `json:"identitytoken"`
+		RegistryToken string `json:"registrytoken"`
+	}
+	var parsed struct {
+		Auths       map[string]authEntry `json:"auths"`
+		CredHelpers map[string]string    `json:"credHelpers"`
+		CredsStore  string               `json:"credsStore"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return false, false
+	}
+	for rawKey, entry := range parsed.Auths {
+		if entry == (authEntry{}) {
+			continue
+		}
+		norm := normalizeAuthKey(rawKey)
+		if norm == repoName {
+			hasRepoKey = true
+		}
+		if norm == regName {
+			hasRegKey = true
+		}
+	}
+	canonicalReg := regName
+	if regName == name.DefaultRegistry {
+		canonicalReg = authn.DefaultAuthKey
+	}
+	matchedHelper := false
+	if helper, ok := parsed.CredHelpers[canonicalReg]; ok {
+		matchedHelper = true
+		if helper != "" {
+			hasRegKey = true
+		}
+	} else {
+		for rawHelperKey, helper := range parsed.CredHelpers {
+			if normalizeAuthKey(rawHelperKey) == regName {
+				matchedHelper = true
+				if helper != "" {
+					hasRegKey = true
+				}
+			}
+		}
+	}
+	if !matchedHelper && parsed.CredsStore != "" {
+		hasRegKey = true
+	}
+	return hasRepoKey, hasRegKey
+}
+
+func normalizeAuthKey(raw string) string {
+	s := strings.TrimSpace(raw)
+	lower := strings.ToLower(s)
+	if strings.HasPrefix(lower, "https://") {
+		s = s[len("https://"):]
+	} else if strings.HasPrefix(lower, "http://") {
+		s = s[len("http://"):]
+	}
+	s = strings.TrimRight(s, "/")
+	if strings.EqualFold(s, "index.docker.io/v1") {
+		return name.DefaultRegistry
+	}
+	return s
+}
+
+func findDockerConfigPath() string {
+	home, _ := os.UserHomeDir()
+	defaultCfg := ""
+	if home != "" {
+		defaultCfg = filepath.Join(home, ".docker", "config.json")
+	}
+	if dir := os.Getenv("DOCKER_CONFIG"); dir != "" {
+		if p := filepath.Join(dir, "config.json"); fileExists(p) {
+			return p
+		}
+		// Match go-containerregistry's foundDockerConfig check: when DOCKER_CONFIG
+		// is explicitly set but missing config.json, do not fall through if the
+		// default Docker config path exists.
+		if defaultCfg != "" && fileExists(defaultCfg) {
+			return ""
+		}
+	}
+	if defaultCfg != "" && fileExists(defaultCfg) {
+		return defaultCfg
+	}
+	if p := os.Getenv("REGISTRY_AUTH_FILE"); p != "" {
+		if cleaned := filepath.Clean(p); fileExists(cleaned) {
+			return cleaned
+		}
+	}
+	configDir := os.Getenv("XDG_CONFIG_HOME")
+	if configDir == "" && home != "" {
+		configDir = filepath.Join(home, ".config")
+	}
+	if rt := os.Getenv("XDG_RUNTIME_DIR"); rt != "" {
+		if p := filepath.Join(rt, "containers", "auth.json"); fileExists(p) {
+			return p
+		}
+	}
+	if configDir != "" {
+		if p := filepath.Join(configDir, "containers", "auth.json"); fileExists(p) {
+			return p
+		}
+	}
+	return ""
+}
+
+func fileExists(path string) bool {
+	// #nosec G703 -- checking existence of user-configured Docker/Podman auth config path
+	fi, err := os.Stat(path)
+	return err == nil && !fi.IsDir()
 }
 
 // ResolvedKeychain is an implementation of authn.Keychain that stores credentials in memory.
@@ -177,8 +336,10 @@ type ResolvedKeychain struct {
 }
 
 func (k *ResolvedKeychain) Resolve(resource authn.Resource) (authn.Authenticator, error) {
-	authConfig, ok := k.AuthConfigs[resource.RegistryStr()]
-	if ok {
+	if authConfig, ok := k.AuthConfigs[resource.String()]; ok {
+		return &providedAuth{config: authConfig}, nil
+	}
+	if authConfig, ok := k.AuthConfigs[resource.RegistryStr()]; ok {
 		return &providedAuth{config: authConfig}, nil
 	}
 	return authn.Anonymous, nil
@@ -282,7 +443,7 @@ func ReferenceForRepoName(keychain authn.Keychain, ref string) (name.Reference, 
 		return nil, nil, err
 	}
 
-	auth, err = keychain.Resolve(r.Context().Registry)
+	auth, err = keychain.Resolve(r.Context())
 	if err != nil {
 		return nil, nil, err
 	}
