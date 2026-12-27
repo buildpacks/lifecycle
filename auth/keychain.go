@@ -209,7 +209,7 @@ func dockerConfigKeyScopes(repoName, regName string) (hasRepoKey, hasRegKey bool
 	if cfgPath == "" {
 		return false, false
 	}
-	// #nosec G304 -- reading user-configured Docker/Podman auth config path
+	// #nosec G304 G703 -- reading user-configured Docker/Podman auth config path
 	data, err := os.ReadFile(cfgPath)
 	if err != nil {
 		return false, false
@@ -325,6 +325,7 @@ func findDockerConfigPath() string {
 }
 
 func fileExists(path string) bool {
+	// #nosec G703 -- checking existence of user-configured Docker/Podman auth config path
 	fi, err := os.Stat(path)
 	return err == nil && !fi.IsDir()
 }
